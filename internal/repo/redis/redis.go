@@ -1,3 +1,4 @@
+// Package redis 封装 oekit/redisx 客户端（Close(ctx) 由 bootstrap 托管）。
 package redis
 
 import (
@@ -5,128 +6,81 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/redis/go-redis/v9"
+	"github.com/oekit/logx"
+	"github.com/oekit/redisx"
 	"{{.module_name}}/internal/conf"
 )
 
-var Client *redis.Client
+var client *redisx.Client
 
+// Init 连接并 Ping；失败返回 error（fail-fast）。
 func Init(cfg *conf.RedisConfig) error {
-	Client = redis.NewClient(&redis.Options{
-		Addr:     cfg.Addr(),
-		Password: cfg.Password,
-		DB:       cfg.DB,
-	})
-
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-
-	if err := Client.Ping(ctx).Err(); err != nil {
+	c, err := redisx.NewClientFromAddr(cfg.Addr(), cfg.Password, cfg.DB)
+	if err != nil {
 		return fmt.Errorf("failed to connect redis: %w", err)
 	}
-
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := c.Ping(ctx).Err(); err != nil {
+		_ = c.Close(context.Background())
+		return fmt.Errorf("failed to ping redis: %w", err)
+	}
+	client = c
+	logx.Info("redis connected", "addr", cfg.Addr())
 	return nil
 }
 
-func Close() error {
-	if Client != nil {
-		return Client.Close()
+// GetClient 返回 *redisx.Client；未初始化时为 nil。
+func GetClient() *redisx.Client {
+	return client
+}
+
+// Close 关闭连接（bootstrap 已托管；保留给测试）。
+func Close(ctx context.Context) error {
+	if client != nil {
+		return client.Close(ctx)
 	}
 	return nil
 }
 
-func GetClient() *redis.Client {
-	return Client
-}
+// --- 常用便捷方法（委托 redisx；原生 go-redis 走 GetClient().Client()）---
 
 func Set(ctx context.Context, key string, value interface{}, expiration time.Duration) error {
-	return Client.Set(ctx, key, value, expiration).Err()
+	return client.Set(ctx, key, value, expiration).Err()
 }
 
 func Get(ctx context.Context, key string) (string, error) {
-	return Client.Get(ctx, key).Result()
+	return client.Get(ctx, key).Result()
 }
 
 func Del(ctx context.Context, keys ...string) error {
-	return Client.Del(ctx, keys...).Err()
+	return client.Del(ctx, keys...).Err()
 }
 
 func Exists(ctx context.Context, keys ...string) (int64, error) {
-	return Client.Exists(ctx, keys...).Result()
+	return client.Exists(ctx, keys...).Result()
 }
 
 func Expire(ctx context.Context, key string, expiration time.Duration) error {
-	return Client.Expire(ctx, key, expiration).Err()
+	return client.Expire(ctx, key, expiration).Err()
 }
 
 func TTL(ctx context.Context, key string) (time.Duration, error) {
-	return Client.TTL(ctx, key).Result()
+	return client.Client().TTL(ctx, key).Result()
 }
 
 func Incr(ctx context.Context, key string) (int64, error) {
-	return Client.Incr(ctx, key).Result()
+	return client.Incr(ctx, key).Result()
 }
 
 func Decr(ctx context.Context, key string) (int64, error) {
-	return Client.Decr(ctx, key).Result()
+	return client.Decr(ctx, key).Result()
 }
 
 func HSet(ctx context.Context, key string, values ...interface{}) error {
-	return Client.HSet(ctx, key, values...).Err()
+	return client.HSet(ctx, key, values...).Err()
 }
 
 func HGet(ctx context.Context, key, field string) (string, error) {
-	return Client.HGet(ctx, key, field).Result()
-}
-
-func HGetAll(ctx context.Context, key string) (map[string]string, error) {
-	return Client.HGetAll(ctx, key).Result()
-}
-
-func HDel(ctx context.Context, key string, fields ...string) error {
-	return Client.HDel(ctx, key, fields...).Err()
-}
-
-func LPush(ctx context.Context, key string, values ...interface{}) error {
-	return Client.LPush(ctx, key, values...).Err()
-}
-
-func RPush(ctx context.Context, key string, values ...interface{}) error {
-	return Client.RPush(ctx, key, values...).Err()
-}
-
-func LPop(ctx context.Context, key string) (string, error) {
-	return Client.LPop(ctx, key).Result()
-}
-
-func RPop(ctx context.Context, key string) (string, error) {
-	return Client.RPop(ctx, key).Result()
-}
-
-func LRange(ctx context.Context, key string, start, stop int64) ([]string, error) {
-	return Client.LRange(ctx, key, start, stop).Result()
-}
-
-func SAdd(ctx context.Context, key string, members ...interface{}) error {
-	return Client.SAdd(ctx, key, members...).Err()
-}
-
-func SMembers(ctx context.Context, key string) ([]string, error) {
-	return Client.SMembers(ctx, key).Result()
-}
-
-func SRem(ctx context.Context, key string, members ...interface{}) error {
-	return Client.SRem(ctx, key, members...).Err()
-}
-
-func ZAdd(ctx context.Context, key string, score float64, member string) error {
-	return Client.ZAdd(ctx, key, redis.Z{Score: score, Member: member}).Err()
-}
-
-func ZRange(ctx context.Context, key string, start, stop int64) ([]string, error) {
-	return Client.ZRange(ctx, key, start, stop).Result()
-}
-
-func ZRem(ctx context.Context, key string, members ...string) error {
-	return Client.ZRem(ctx, key, members).Err()
+	return client.HGet(ctx, key, field).Result()
 }

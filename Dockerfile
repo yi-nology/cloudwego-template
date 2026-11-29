@@ -1,15 +1,19 @@
-FROM golang:1.21-alpine AS builder
+FROM golang:1.26-alpine AS builder
 
 WORKDIR /app
 
-RUN apk add --no-cache git
+RUN apk add --no-cache git ca-certificates tzdata
 
 COPY go.mod go.sum ./
 RUN go mod download
 
 COPY . .
 
-RUN CGO_ENABLED=0 GOOS=linux go build -o bin/server ./cmd/server
+ARG VERSION=dev
+ARG COMMIT=unknown
+RUN CGO_ENABLED=0 GOOS=linux go build \
+    -ldflags "-s -w -X github.com/oekit/core/version.Version=${VERSION} -X github.com/oekit/core/version.BuildCommit=${COMMIT}" \
+    -o bin/server ./cmd/server
 
 FROM alpine:latest
 
@@ -18,7 +22,13 @@ WORKDIR /app
 RUN apk --no-cache add ca-certificates tzdata
 
 COPY --from=builder /app/bin/server .
-COPY --from=builder /app/config ./config
+COPY --from=builder /app/configs ./configs
+
+# 环境变量优先（oekit/core/config）；CONFIG_PATH 可选指向 YAML
+ENV SERVER_HOST=0.0.0.0 \
+    SERVER_PORT=8888 \
+    LOG_LEVEL=info \
+    APP_NAME={{.project_name}}
 
 EXPOSE 8888
 

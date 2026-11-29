@@ -7,7 +7,7 @@ import (
 
 	"github.com/cloudwego/hertz/pkg/app"
 	"github.com/cloudwego/hertz/pkg/protocol/consts"
-	common "github.com/zy84338719/cloudwego-template/gen/http/model/common"
+	common "{{.module_name}}/gen/http/model/common"
 )
 
 // Index .

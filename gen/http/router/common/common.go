@@ -4,7 +4,7 @@ package common
 
 import (
 	"github.com/cloudwego/hertz/pkg/app/server"
-	common "github.com/zy84338719/cloudwego-template/gen/http/handler/common"
+	common "{{.module_name}}/gen/http/handler/common"
 )
 
 /*

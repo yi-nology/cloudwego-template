@@ -1,35 +1,43 @@
+// Package conf 加载服务配置：env 优先（oekit/core/config），支持 CONFIG_PATH YAML 叠加。
 package conf
 
 import (
 	"fmt"
+	"os"
+	"time"
 
-	"github.com/spf13/viper"
+	"github.com/oekit/core/config"
 )
 
 type Config struct {
-	Server   ServerConfig   `mapstructure:"server"`
-	Database DatabaseConfig `mapstructure:"database"`
-	Redis    *RedisConfig   `mapstructure:"redis"` // 指针类型，可选
-	Log      LogConfig      `mapstructure:"log"`
-	App      AppConfig      `mapstructure:"app"`
+	Server          ServerConfig
+	Database        DatabaseConfig
+	Redis           *RedisConfig
+	Log             LogConfig
+	App             AppConfig
+	ShutdownTimeout time.Duration
+	// CORSAllowOrigins 生产建议显式白名单；空 = ["*"]（仅开发）。
+	CORSAllowOrigins []string
+	// Tracing OTLP 导出；Endpoint 空 = 只装本地 provider。
+	Tracing TracingConfig
 }
 
 type ServerConfig struct {
-	Host         string `mapstructure:"host"`
-	Port         int    `mapstructure:"port"`
-	Mode         string `mapstructure:"mode"`
-	ReadTimeout  int    `mapstructure:"read_timeout"`
-	WriteTimeout int    `mapstructure:"write_timeout"`
+	Host         string
+	Port         int
+	Mode         string
+	ReadTimeout  int
+	WriteTimeout int
 }
 
 type DatabaseConfig struct {
-	Driver   string `mapstructure:"driver"`
-	Host     string `mapstructure:"host"`
-	Port     int    `mapstructure:"port"`
-	User     string `mapstructure:"user"`
-	Password string `mapstructure:"password"`
-	DBName   string `mapstructure:"db_name"`
-	SSLMode  string `mapstructure:"ssl_mode"`
+	Driver   string
+	Host     string
+	Port     int
+	User     string
+	Password string
+	DBName   string
+	SSLMode  string
 }
 
 func (c *DatabaseConfig) DSN() string {
@@ -48,10 +56,10 @@ func (c *DatabaseConfig) DSN() string {
 }
 
 type RedisConfig struct {
-	Host     string `mapstructure:"host"`
-	Port     int    `mapstructure:"port"`
-	Password string `mapstructure:"password"`
-	DB       int    `mapstructure:"db"`
+	Host     string
+	Port     int
+	Password string
+	DB       int
 }
 
 func (c *RedisConfig) Addr() string {
@@ -59,59 +67,265 @@ func (c *RedisConfig) Addr() string {
 }
 
 type LogConfig struct {
-	Level      string `mapstructure:"level"`
-	Filename   string `mapstructure:"filename"`
-	MaxSize    int    `mapstructure:"max_size"`
-	MaxBackups int    `mapstructure:"max_backups"`
-	MaxAge     int    `mapstructure:"max_age"`
-	Compress   bool   `mapstructure:"compress"`
+	Level      string
+	Filename   string
+	MaxSize    int
+	MaxBackups int
+	MaxAge     int
+	Compress   bool
 }
 
 type AppConfig struct {
-	Name    string `mapstructure:"name"`
-	Version string `mapstructure:"version"`
+	Name    string
+	Version string
 }
 
-var GlobalConfig *Config
-
-func Init(configPath string) error {
-	viper.SetConfigFile(configPath)
-	viper.SetConfigType("yaml")
-
-	viper.AutomaticEnv()
-
-	if err := viper.ReadInConfig(); err != nil {
-		return fmt.Errorf("failed to read config file: %w", err)
-	}
-
-	GlobalConfig = &Config{}
-	if err := viper.Unmarshal(GlobalConfig); err != nil {
-		return fmt.Errorf("failed to unmarshal config: %w", err)
-	}
-
-	return nil
+type TracingConfig struct {
+	Endpoint   string  // 如 tempo.zeus.svc:4317（grpc）或 http://tempo:4318（http）
+	Protocol   string  // grpc（缺省）| http
+	Insecure   bool    // 集群内无证书通常 true
+	SampleRate float64 // 0~1；>=1 或 0 均为全量
 }
 
-func InitWithDefault() error {
-	viper.SetDefault("server.host", "0.0.0.0")
-	viper.SetDefault("server.port", 8888)
-	viper.SetDefault("server.mode", "debug")
-	viper.SetDefault("server.read_timeout", 30)
-	viper.SetDefault("server.write_timeout", 30)
-	viper.SetDefault("database.driver", "sqlite")
-	viper.SetDefault("database.db_name", "./data/app.db")
-	viper.SetDefault("log.level", "info")
-	viper.SetDefault("log.max_size", 100)
-	viper.SetDefault("log.max_backups", 10)
-	viper.SetDefault("log.max_age", 30)
-	viper.SetDefault("log.compress", true)
-	viper.SetDefault("app.name", "template")
-	viper.SetDefault("app.version", "1.0.0")
-
-	GlobalConfig = &Config{}
-	if err := viper.Unmarshal(GlobalConfig); err != nil {
-		return fmt.Errorf("failed to unmarshal config: %w", err)
+// Load 读取并校验配置；env 覆盖 YAML（12-factor）。
+// CONFIG_PATH 指向的 YAML 作为本地开发底，环境变量始终优先（core/config ApplyEnvOverlay 口径）。
+func Load() (*Config, error) {
+	// 本地 YAML 底（可选）：存在才读，失败不阻断（纯 env 部署）
+	if path := config.Get("CONFIG_PATH"); path != "" {
+		if _, err := os.Stat(path); err == nil {
+			var fileCfg fileConfig
+			if err := config.LoadFile(path, &fileCfg); err != nil {
+				return nil, fmt.Errorf("load config file %s: %w", path, err)
+			}
+			applyFileDefaults(&fileCfg)
+		}
+	} else if _, err := os.Stat("configs/config.yaml"); err == nil {
+		var fileCfg fileConfig
+		if err := config.LoadFile("configs/config.yaml", &fileCfg); err == nil {
+			applyFileDefaults(&fileCfg)
+		}
 	}
 
-	return nil
+	enabledRedis := false
+	if v, ok := config.GetBool("ENABLE_REDIS"); ok {
+		enabledRedis = v
+	}
+
+	cfg := &Config{
+		Server: ServerConfig{
+			Host:         config.GetStringWithDefault("SERVER_HOST", fileDefaults.serverHost),
+			Port:         config.GetIntWithDefault("SERVER_PORT", fileDefaults.serverPort),
+			Mode:         config.GetStringWithDefault("SERVER_MODE", "debug"),
+			ReadTimeout:  config.GetIntWithDefault("SERVER_READ_TIMEOUT", 30),
+			WriteTimeout: config.GetIntWithDefault("SERVER_WRITE_TIMEOUT", 30),
+		},
+		Database: DatabaseConfig{
+			Driver:   config.GetStringWithDefault("DB_DRIVER", fileDefaults.dbDriver),
+			Host:     config.GetStringWithDefault("DB_HOST", fileDefaults.dbHost),
+			Port:     config.GetIntWithDefault("DB_PORT", fileDefaults.dbPort),
+			User:     config.GetStringWithDefault("DB_USER", fileDefaults.dbUser),
+			Password: config.GetStringWithDefault("DB_PASSWORD", fileDefaults.dbPassword),
+			DBName:   config.GetStringWithDefault("DB_NAME", fileDefaults.dbName),
+			SSLMode:  config.GetStringWithDefault("DB_SSL_MODE", "disable"),
+		},
+		Log: LogConfig{
+			Level:      config.GetStringWithDefault("LOG_LEVEL", fileDefaults.logLevel),
+			Filename:   config.Get("LOG_FILENAME"),
+			MaxSize:    config.GetIntWithDefault("LOG_MAX_SIZE", 100),
+			MaxBackups: config.GetIntWithDefault("LOG_MAX_BACKUPS", 10),
+			MaxAge:     config.GetIntWithDefault("LOG_MAX_AGE", 30),
+			Compress:   true,
+		},
+		App: AppConfig{
+			Name:    config.GetStringWithDefault("APP_NAME", fileDefaults.appName),
+			Version: config.GetStringWithDefault("APP_VERSION", "1.0.0"),
+		},
+		ShutdownTimeout: config.ParseDuration(config.Get("SHUTDOWN_TIMEOUT"), 10*time.Second),
+		CORSAllowOrigins: splitCSV(config.Get("CORS_ALLOW_ORIGINS")),
+		Tracing: TracingConfig{
+			Endpoint:   config.Get("TRACING_ENDPOINT"),
+			Protocol:   config.GetStringWithDefault("TRACING_PROTOCOL", "grpc"),
+			Insecure:   parseBoolDefault("TRACING_INSECURE", true),
+			SampleRate: parseFloatDefault("TRACING_SAMPLE_RATE", 1.0),
+		},
+	}
+
+	redisAddr := config.Get("REDIS_ADDR")
+	if enabledRedis || redisAddr != "" || fileDefaults.redisEnabled {
+		host, port := "127.0.0.1", 6379
+		if redisAddr != "" {
+			host, port = splitHostPort(redisAddr, host, port)
+		} else {
+			host = config.GetStringWithDefault("REDIS_HOST", fileDefaults.redisHost)
+			port = config.GetIntWithDefault("REDIS_PORT", fileDefaults.redisPort)
+		}
+		cfg.Redis = &RedisConfig{
+			Host:     host,
+			Port:     port,
+			Password: config.GetStringWithDefault("REDIS_PASSWORD", fileDefaults.redisPassword),
+			DB:       config.GetIntWithDefault("REDIS_DB", 0),
+		}
+	}
+
+	if cfg.Database.Driver == "" {
+		return nil, fmt.Errorf("config: DB_DRIVER 必填")
+	}
+	switch cfg.Database.Driver {
+	case "sqlite", "mysql", "postgres":
+	default:
+		return nil, fmt.Errorf("config: unsupported DB_DRIVER %q", cfg.Database.Driver)
+	}
+	if cfg.Database.Driver != "sqlite" && cfg.Database.DBName == "" {
+		return nil, fmt.Errorf("config: DB_NAME 必填（非 sqlite）")
+	}
+	if cfg.App.Name == "" {
+		return nil, fmt.Errorf("config: APP_NAME 必填")
+	}
+	return cfg, nil
+}
+
+// fileConfig 是 configs/config.yaml 的结构（仅作 env 缺省底）。
+type fileConfig struct {
+	Server struct {
+		Host string `yaml:"host"`
+		Port int    `yaml:"port"`
+	} `yaml:"server"`
+	Database struct {
+		Driver   string `yaml:"driver"`
+		Host     string `yaml:"host"`
+		Port     int    `yaml:"port"`
+		User     string `yaml:"user"`
+		Password string `yaml:"password"`
+		DBName   string `yaml:"db_name"`
+	} `yaml:"database"`
+	Redis *struct {
+		Host     string `yaml:"host"`
+		Port     int    `yaml:"port"`
+		Password string `yaml:"password"`
+	} `yaml:"redis"`
+	Log struct {
+		Level string `yaml:"level"`
+	} `yaml:"log"`
+	App struct {
+		Name    string `yaml:"name"`
+		Version string `yaml:"version"`
+	} `yaml:"app"`
+}
+
+var fileDefaults struct {
+	serverHost     string
+	serverPort     int
+	dbDriver       string
+	dbHost         string
+	dbPort         int
+	dbUser         string
+	dbPassword     string
+	dbName         string
+	logLevel       string
+	appName        string
+	redisEnabled   bool
+	redisHost      string
+	redisPort      int
+	redisPassword  string
+}
+
+func applyFileDefaults(f *fileConfig) {
+	if f.Server.Host != "" {
+		fileDefaults.serverHost = f.Server.Host
+	}
+	if f.Server.Port != 0 {
+		fileDefaults.serverPort = f.Server.Port
+	} else {
+		fileDefaults.serverPort = {{.server_port}}
+	}
+	if f.Database.Driver != "" {
+		fileDefaults.dbDriver = f.Database.Driver
+	} else {
+		fileDefaults.dbDriver = "sqlite"
+	}
+	fileDefaults.dbHost = f.Database.Host
+	fileDefaults.dbPort = f.Database.Port
+	fileDefaults.dbUser = f.Database.User
+	fileDefaults.dbPassword = f.Database.Password
+	if f.Database.DBName != "" {
+		fileDefaults.dbName = f.Database.DBName
+	} else {
+		fileDefaults.dbName = "./data/app.db"
+	}
+	if f.Log.Level != "" {
+		fileDefaults.logLevel = f.Log.Level
+	} else {
+		fileDefaults.logLevel = "info"
+	}
+	if f.App.Name != "" {
+		fileDefaults.appName = f.App.Name
+	} else {
+		fileDefaults.appName = "{{.project_name}}"
+	}
+	if f.Redis != nil {
+		fileDefaults.redisEnabled = true
+		fileDefaults.redisHost = f.Redis.Host
+		fileDefaults.redisPort = f.Redis.Port
+		fileDefaults.redisPassword = f.Redis.Password
+	}
+}
+
+func init() {
+	// 无 YAML 时的硬默认
+	fileDefaults.serverPort = {{.server_port}}
+	fileDefaults.dbDriver = "sqlite"
+	fileDefaults.dbName = "./data/app.db"
+	fileDefaults.logLevel = "info"
+	fileDefaults.appName = "{{.project_name}}"
+	fileDefaults.redisHost = "127.0.0.1"
+	fileDefaults.redisPort = 6379
+}
+
+func splitHostPort(addr, defHost string, defPort int) (string, int) {
+	host, port := defHost, defPort
+	for i := len(addr) - 1; i >= 0; i-- {
+		if addr[i] == ':' {
+			host = addr[:i]
+			fmt.Sscanf(addr[i+1:], "%d", &port)
+			break
+		}
+	}
+	return host, port
+}
+
+func splitCSV(s string) []string {
+	if s == "" {
+		return nil
+	}
+	var out []string
+	start := 0
+	for i := 0; i <= len(s); i++ {
+		if i == len(s) || s[i] == ',' {
+			part := s[start:i]
+			if part != "" {
+				out = append(out, part)
+			}
+			start = i + 1
+		}
+	}
+	return out
+}
+
+func parseBoolDefault(key string, def bool) bool {
+	if v, ok := config.GetBool(key); ok {
+		return v
+	}
+	return def
+}
+
+func parseFloatDefault(key string, def float64) float64 {
+	s := config.Get(key)
+	if s == "" {
+		return def
+	}
+	var f float64
+	if _, err := fmt.Sscanf(s, "%f", &f); err != nil {
+		return def
+	}
+	return f
 }

@@ -1,33 +1,38 @@
-# internal/transport/http/ - HTTP 协议适配
+# internal/transport/http/ - HTTP 传输层
 
-此目录存放 HTTP 协议相关的适配代码。
+## 现状（v1.4.0 / oekit 演进后）
 
-## 目录结构
+标准中间件栈已由 **oekit/middleware** 在 `cmd/server/bootstrap/bootstrap.go` 统一装配：
 
-```
-http/
-├── handler/        # HTTP 请求处理器实现（复杂场景）
-└── middleware/     # HTTP 中间件
-```
+| 能力 | 提供方 |
+|------|--------|
+| TraceID / Recovery / AccessLog | `mw.DefaultMiddleware` |
+| Prometheus HTTP 指标 | `mw.NewPrometheusMetrics` |
+| CORS | `hertz-contrib/cors`（oekit middleware 官方边界） |
+| 健康探针 / 版本 | `oekit/hertz/health` |
+| `/metrics` | `oekit/hertz/metrics` |
 
-## 内容说明
+本目录仅保留**业务特有** handler / middleware；不要在此重写 Recovery/Logger/CORS。
 
-### handler/
-- 复杂业务场景的 handler 实现
-- 简单场景直接在 `gen/http/handler/` 中处理即可
-
-### middleware/
-- 全局 HTTP 中间件
-- 认证、日志、CORS、限流、熔断等
-
-## 示例
+## 添加业务中间件
 
 ```go
-// middleware/auth.go
-func Auth() app.HandlerFunc {
+package middleware
+
+import (
+    "context"
+    "github.com/cloudwego/hertz/pkg/app"
+)
+
+func RequireTenant() app.HandlerFunc {
     return func(ctx context.Context, c *app.RequestContext) {
-        // 认证逻辑
+        // 前置
         c.Next(ctx)
+        // 后置
     }
 }
 ```
+
+在 `bootstrap.go` 路由注册前 `h.Use(middleware.RequireTenant())`。
+
+详见 [docs/OEKIT_OAGENTKIT.md](../../../docs/OEKIT_OAGENTKIT.md)。

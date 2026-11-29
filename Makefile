@@ -1,4 +1,4 @@
-.PHONY: build run test clean docker-build docker-run lint gen-http-new gen-http-update gen-http-update-all gen-http-init gen-rpc gen-rpc-all kitex-install hz-install
+.PHONY: build run test clean docker-build docker-run lint gen-http-new gen-http-update gen-http-update-all gen-http-init gen-rpc gen-rpc-all kitex-install hz-install tools-install tidy fmt vet oekit-get oagentkit-get
 
 APP_NAME={{.project_name}}
 MODULE_NAME={{.module_name}}
@@ -18,20 +18,24 @@ dev:
 	go run $(MAIN_PATH)/main.go
 
 test:
-	go test ./... -v
+	go test ./... -count=1
 
 clean:
 	rm -rf bin/
 	rm -rf logs/
+	rm -rf data/
 
 lint:
 	golangci-lint run ./...
+
+vet:
+	go vet ./...
 
 tidy:
 	go mod tidy
 
 fmt:
-	go fmt ./...
+	gofmt -w $$(find . -name '*.go' -not -path './.git/*')
 
 # ===== Docker =====
 
@@ -43,40 +47,29 @@ docker-run:
 
 # ===== Hz HTTP 代码生成 (生成到 gen/http/) =====
 
-# 初始化新项目（首次使用）
-# 用法: make gen-http-new IDL=common.proto
 gen-http-new:
 	@if [ -z "$(IDL)" ]; then \
 		echo "用法: make gen-http-new IDL=<proto文件名>"; \
-		echo "示例: make gen-http-new IDL=common.proto"; \
 		exit 1; \
 	fi
 	@chmod +x $(GEN_SCRIPT)
 	$(GEN_SCRIPT) hz-new $(IDL_PATH)/$(IDL)
 
-# 更新 HTTP 代码（指定单个 IDL）
-# 用法: make gen-http-update IDL=common.proto
 gen-http-update:
 	@if [ -z "$(IDL)" ]; then \
 		echo "用法: make gen-http-update IDL=<proto文件名>"; \
-		echo "示例: make gen-http-update IDL=common.proto"; \
-		echo "      make gen-http-update IDL=http/health.proto"; \
 		exit 1; \
 	fi
 	@chmod +x $(GEN_SCRIPT)
 	$(GEN_SCRIPT) hz-update $(IDL_PATH)/$(IDL)
 
-# 批量更新所有 HTTP IDL（扫描 idl/*.proto 和 idl/http/*.proto）
 gen-http-update-all:
 	@chmod +x $(GEN_SCRIPT)
 	$(GEN_SCRIPT) hz-update-all
 
-# 强制重新初始化 .hz 配置（备份 handler 后执行 hz new --force）
-# 用法: make gen-http-init IDL=common.proto
 gen-http-init:
 	@if [ -z "$(IDL)" ]; then \
 		echo "用法: make gen-http-init IDL=<proto文件名>"; \
-		echo "示例: make gen-http-init IDL=common.proto"; \
 		exit 1; \
 	fi
 	@chmod +x $(GEN_SCRIPT)
@@ -84,18 +77,14 @@ gen-http-init:
 
 # ===== Kitex RPC 代码生成 (生成到 gen/rpc/) =====
 
-# 生成 RPC 代码
-# 用法: make gen-rpc IDL=rpc/user.proto
 gen-rpc:
 	@if [ -z "$(IDL)" ]; then \
 		echo "用法: make gen-rpc IDL=<proto文件路径>"; \
-		echo "示例: make gen-rpc IDL=rpc/user.proto"; \
 		exit 1; \
 	fi
 	@chmod +x $(GEN_SCRIPT)
 	$(GEN_SCRIPT) kitex $(IDL_PATH)/$(IDL)
 
-# 生成所有 RPC 代码
 gen-rpc-all:
 	@chmod +x $(GEN_SCRIPT)
 	@for f in $$(find $(IDL_PATH)/rpc -name "*.proto" ! -name "base.proto" 2>/dev/null); do \
@@ -116,11 +105,38 @@ kitex-install:
 tools-install: hz-install kitex-install
 	@echo "工具安装完成"
 
+# ===== oekit / oagentkit 依赖 =====
+
+# 按需拉齐 oekit 矩阵（单模块 @latest；或 BOM: go get github.com/oekit/oekit@latest）
+oekit-get:
+	go get github.com/oekit/bootstrap@latest \
+		github.com/oekit/hertz@latest \
+		github.com/oekit/middleware@latest \
+		github.com/oekit/logx@latest \
+		github.com/oekit/core@latest \
+		github.com/oekit/pkg@latest \
+		github.com/oekit/concurrency@latest \
+		github.com/oekit/metrics@latest \
+		github.com/oekit/tracing@latest \
+		github.com/oekit/gormx@latest \
+		github.com/oekit/redisx@latest
+	go mod tidy
+
+# oagentkit 按能力叠加（禁止 require 已退役的 agentkit 门面）
+# 示例：make oagentkit-get MODULES="github.com/oagentkit/llm github.com/oagentkit/rag"
+oagentkit-get:
+	@if [ -z "$(MODULES)" ]; then \
+		echo '用法: make oagentkit-get MODULES="github.com/oagentkit/llm github.com/oagentkit/rag"'; \
+		echo '能力对照见 docs/OEKIT_OAGENTKIT.md'; \
+		exit 1; \
+	fi
+	go get $(MODULES)
+	go mod tidy
+
 # ===== 兼容旧命令 =====
 
 gen-new: gen-http-new
 gen-update: gen-http-update
 gen-update-all: gen-http-update-all
 
-.PHONY: all
 all: tidy build

@@ -4,22 +4,23 @@ package health
 
 import (
 	"github.com/cloudwego/hertz/pkg/app/server"
-	health "github.com/zy84338719/cloudwego-template/gen/http/handler/health"
+	health "{{.module_name}}/gen/http/handler/health"
 )
 
 /*
  This file will register all the routes of the services in the master idl.
  And it will update automatically when you use the "update" command for the idl.
  So don't modify the contents of the file, or your code will be deleted when it is updated.
+
+ NOTE: /ping、/health、/buildVersion 由 oekit/hertz/health 注册（bootstrap），
+ 本文件只注册 IDL 中的 /ready、/live、/version。改 IDL 后请 make gen-http-update。
 */
 
 // Register register routes based on the IDL 'api.${HTTP Method}' annotation.
 func Register(r *server.Hertz) {
 
 	root := r.Group("/", rootMw()...)
-	root.GET("/health", append(_healthMw(), health.Health)...)
 	root.GET("/live", append(_livenessMw(), health.Liveness)...)
-	root.GET("/ping", append(_pingMw(), health.Ping)...)
 	root.GET("/ready", append(_readinessMw(), health.Readiness)...)
 	root.GET("/version", append(_versionMw(), health.Version)...)
 }

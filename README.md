@@ -1,14 +1,17 @@
-# CloudWeGo 微服务脚手架
+# CloudWeGo 微服务脚手架（oekit 基线）
 
-[![Go Version](https://img.shields.io/badge/Go-1.21%2B-00ADD8?style=flat&logo=go)](https://golang.org)
+[![Go Version](https://img.shields.io/badge/Go-1.26%2B-00ADD8?style=flat&logo=go)](https://golang.org)
+[![oekit](https://img.shields.io/badge/oekit-baseline-4C6EF5)](docs/OEKIT_OAGENTKIT.md)
 [![License](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![GitHub Stars](https://img.shields.io/github/stars/yi-nology/cloudwego-template?style=social)](https://github.com/yi-nology/cloudwego-template)
 
-> 🚀 基于 CloudWeGo Hertz + Kitex 的 Go 微服务脚手架模板，开箱即用！
+> 🚀 基于 CloudWeGo Hertz + Kitex，并接入 **oekit** 生产基线（生命周期 / 中间件 / 日志 / 配置 / 指标 / 健康检查）的 Go 微服务模板。  
+> Agent 能力可按需叠加 **oagentkit**——详见 [docs/OEKIT_OAGENTKIT.md](docs/OEKIT_OAGENTKIT.md)。
 
 ## 🔗 项目链接
 
 - 📖 **项目主页**: [https://github.com/yi-nology/cloudwego-template](https://github.com/yi-nology/cloudwego-template)
+- 🧩 **oekit / oagentkit 接入**: [docs/OEKIT_OAGENTKIT.md](docs/OEKIT_OAGENTKIT.md)
 - 🐛 **提交 Bug**: [https://github.com/yi-nology/cloudwego-template/issues](https://github.com/yi-nology/cloudwego-template/issues)
 - 💬 **讨论交流**: [GitHub Discussions](https://github.com/yi-nology/cloudwego-template/discussions)
 - ⭐ **欢迎 Star**: 如果这个项目对你有帮助，请给个 Star 支持一下！
@@ -18,15 +21,14 @@
 ## ✨ 特性
 
 - **🎯 IDL 驱动开发**: 使用 Proto 文件定义 API，自动生成代码
+- **🧩 oekit 基线**: bootstrap 生命周期 + middleware 标准栈 + logx + core/config + metrics/health/tracing
+- **🤖 oagentkit 可选**: Agent 能力按模块叠加（llm/rag/guardx/...），禁止已退役 agentkit 门面
 - **🏗️ 清晰架构**: gen（生成）/ internal（业务）/ configs（配置）分层设计
-- **🗄️ 多数据库支持**: 
-  - **SQLite**（默认，零配置）
-  - MySQL
-  - PostgreSQL
-- **📦 可选 Redis**: 按需启用，灵活配置
-- **🛡️ 生产就绪**: 中间件、统一响应、错误处理、日志
-- **🔧 开发友好**: 热重载、代码生成、配置管理
-- **📚 完整文档**: 详细的使用指南和最佳实践
+- **🗄️ 多数据库支持**: SQLite（默认）/ MySQL / PostgreSQL（gormx）
+- **📦 可选 Redis**: redisx，按需启用
+- **🛡️ 生产就绪**: BizError + mw.Fail、优雅关停、Prometheus `/metrics`、K8s 探针
+- **🔧 开发友好**: 代码生成、`make oekit-get` / `make oagentkit-get`
+- **📚 完整文档**: 使用指南与 oekit/oagentkit 接入说明
 
 ---
 

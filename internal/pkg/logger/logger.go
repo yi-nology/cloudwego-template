@@ -1,105 +1,32 @@
+// Package logger 提供 logx 门面的薄封装，保持业务调用点稳定。
+// 实际后端由 oekit/logx 提供；LOG_LEVEL 环境变量统一生效。
 package logger
 
 import (
-	"os"
-	"strings"
+	"context"
 
-	"go.uber.org/zap"
-	"go.uber.org/zap/zapcore"
+	"github.com/oekit/logx"
 )
 
-var Logger *zap.Logger
-
-type Config struct {
-	Level      string
-	Filename   string
-	MaxSize    int
-	MaxBackups int
-	MaxAge     int
-	Compress   bool
+// Init 初始化默认 logger（服务名）。配置中的文件输出可通过 logx sink 扩展。
+func Init(serviceName string) logx.Logger {
+	l := logx.NewSlogLogger(serviceName)
+	logx.SetDefault(l)
+	return l
 }
 
-func Init(cfg *Config) error {
-	level := getLevel(cfg.Level)
+// Debug / Info / Warn / Error 转发到 logx 默认 logger。
+// kv 结构化：logx.Info("msg", "key", val)；错误字段用 logx.ErrKey。
+func Debug(msg string, kv ...any) { logx.Debug(msg, kv...) }
+func Info(msg string, kv ...any)  { logx.Info(msg, kv...) }
+func Warn(msg string, kv ...any)  { logx.Warn(msg, kv...) }
+func Error(msg string, kv ...any) { logx.Error(msg, kv...) }
 
-	encoderConfig := zapcore.EncoderConfig{
-		TimeKey:        "time",
-		LevelKey:       "level",
-		NameKey:        "logger",
-		CallerKey:      "caller",
-		MessageKey:     "msg",
-		StacktraceKey:  "stacktrace",
-		LineEnding:     zapcore.DefaultLineEnding,
-		EncodeLevel:    zapcore.LowercaseLevelEncoder,
-		EncodeTime:     zapcore.ISO8601TimeEncoder,
-		EncodeDuration: zapcore.SecondsDurationEncoder,
-		EncodeCaller:   zapcore.ShortCallerEncoder,
-	}
+// Ctx* 自动携带 trace_id。
+func CtxDebug(ctx context.Context, msg string, kv ...any) { logx.CtxDebug(ctx, msg, kv...) }
+func CtxInfo(ctx context.Context, msg string, kv ...any)  { logx.CtxInfo(ctx, msg, kv...) }
+func CtxWarn(ctx context.Context, msg string, kv ...any)  { logx.CtxWarn(ctx, msg, kv...) }
+func CtxError(ctx context.Context, msg string, kv ...any) { logx.CtxError(ctx, msg, kv...) }
 
-	var core zapcore.Core
-	encoder := zapcore.NewJSONEncoder(encoderConfig)
-
-	consoleEncoder := zapcore.NewConsoleEncoder(encoderConfig)
-	consoleCore := zapcore.NewCore(consoleEncoder, zapcore.AddSync(os.Stdout), level)
-
-	if cfg.Filename != "" {
-		file, err := os.OpenFile(cfg.Filename, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0644)
-		if err != nil {
-			return err
-		}
-		fileCore := zapcore.NewCore(encoder, zapcore.AddSync(file), level)
-		core = zapcore.NewTee(consoleCore, fileCore)
-	} else {
-		core = consoleCore
-	}
-
-	Logger = zap.New(core, zap.AddCaller(), zap.AddCallerSkip(1))
-	return nil
-}
-
-func getLevel(level string) zapcore.Level {
-	switch strings.ToLower(level) {
-	case "debug":
-		return zapcore.DebugLevel
-	case "info":
-		return zapcore.InfoLevel
-	case "warn", "warning":
-		return zapcore.WarnLevel
-	case "error":
-		return zapcore.ErrorLevel
-	case "fatal":
-		return zapcore.FatalLevel
-	default:
-		return zapcore.InfoLevel
-	}
-}
-
-func Sync() {
-	if Logger != nil {
-		_ = Logger.Sync()
-	}
-}
-
-func Debug(msg string, fields ...zap.Field) {
-	Logger.Debug(msg, fields...)
-}
-
-func Info(msg string, fields ...zap.Field) {
-	Logger.Info(msg, fields...)
-}
-
-func Warn(msg string, fields ...zap.Field) {
-	Logger.Warn(msg, fields...)
-}
-
-func Error(msg string, fields ...zap.Field) {
-	Logger.Error(msg, fields...)
-}
-
-func Fatal(msg string, fields ...zap.Field) {
-	Logger.Fatal(msg, fields...)
-}
-
-func With(fields ...zap.Field) *zap.Logger {
-	return Logger.With(fields...)
-}
+// Sync 刷新日志后端（logx 默认 stdout 后端通常无需 flush，保留调用位兼容旧代码）。
+func Sync() {}

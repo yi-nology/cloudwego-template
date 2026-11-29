@@ -7,7 +7,7 @@
 package health
 
 import (
-	_ "github.com/zy84338719/cloudwego-template/gen/http/model/api"
+	_ "{{.module_name}}/gen/http/model/api"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	reflect "reflect"

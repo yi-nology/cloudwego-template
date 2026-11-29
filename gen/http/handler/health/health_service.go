@@ -4,27 +4,13 @@ package health
 
 import (
 	"context"
+	"runtime"
 
 	"github.com/cloudwego/hertz/pkg/app"
 	"github.com/cloudwego/hertz/pkg/protocol/consts"
-	health "github.com/zy84338719/cloudwego-template/gen/http/model/health"
+	"github.com/oekit/core/version"
+	health "{{.module_name}}/gen/http/model/health"
 )
-
-// Health .
-// @router /health [GET]
-func Health(ctx context.Context, c *app.RequestContext) {
-	var err error
-	var req health.HealthCheckReq
-	err = c.BindAndValidate(&req)
-	if err != nil {
-		c.String(consts.StatusBadRequest, err.Error())
-		return
-	}
-
-	resp := new(health.HealthCheckResp)
-
-	c.JSON(consts.StatusOK, resp)
-}
 
 // Readiness .
 // @router /ready [GET]
@@ -38,6 +24,9 @@ func Readiness(ctx context.Context, c *app.RequestContext) {
 	}
 
 	resp := new(health.ReadinessResp)
+	resp.Status = "ok"
+	resp.Database = true
+	resp.Redis = true
 
 	c.JSON(consts.StatusOK, resp)
 }
@@ -54,6 +43,7 @@ func Liveness(ctx context.Context, c *app.RequestContext) {
 	}
 
 	resp := new(health.LivenessResp)
+	resp.Status = "ok"
 
 	c.JSON(consts.StatusOK, resp)
 }
@@ -70,22 +60,16 @@ func Version(ctx context.Context, c *app.RequestContext) {
 	}
 
 	resp := new(health.VersionResp)
-
-	c.JSON(consts.StatusOK, resp)
-}
-
-// Ping .
-// @router /ping [GET]
-func Ping(ctx context.Context, c *app.RequestContext) {
-	var err error
-	var req health.PingReq
-	err = c.BindAndValidate(&req)
-	if err != nil {
-		c.String(consts.StatusBadRequest, err.Error())
-		return
+	if v := version.Version; v != "" {
+		resp.Name = "{{.project_name}}"
+		resp.Version = v
 	}
-
-	resp := new(health.PingResp)
+	if resp.Version == "" {
+		resp.Version = "dev"
+	}
+	resp.BuildTime = version.BuildTime
+	resp.GitCommit = version.BuildCommit
+	resp.GoVersion = runtime.Version()
 
 	c.JSON(consts.StatusOK, resp)
 }
