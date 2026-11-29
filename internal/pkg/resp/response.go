@@ -1,13 +1,16 @@
 // Package resp 统一 JSON 响应信封（模板自管）。
-// 中间件栈已 DisableResponseWrap：本包是响应体唯一构造点。
-// 错误路径优先 mw.Fail；需要自定义 code/message 时用本包。
+// 错误路径底层为 oekit BizError；可用 Fail 走 mw.Fail 出口。
 package resp
 
 import (
+	"context"
+
 	"github.com/cloudwego/hertz/pkg/app"
 	"github.com/cloudwego/hertz/pkg/protocol/consts"
+	mw "github.com/oekit/middleware"
 	ektErrors "github.com/oekit/pkg/errors"
-	apperrors "{{.module_name}}/internal/pkg/errors"
+
+	"{{.module_name}}/internal/pkg/errors"
 )
 
 type Response struct {
@@ -25,25 +28,25 @@ type PageData struct {
 
 func Success(c *app.RequestContext, data interface{}) {
 	c.JSON(consts.StatusOK, Response{
-		Code:    apperrors.CodeSuccess,
-		Message: apperrors.GetMessage(apperrors.CodeSuccess),
+		Code:    errors.CodeSuccess,
+		Message: errors.GetMessage(errors.CodeSuccess),
 		Data:    data,
 	})
 }
 
 func SuccessWithMessage(c *app.RequestContext, message string, data interface{}) {
 	c.JSON(consts.StatusOK, Response{
-		Code:    apperrors.CodeSuccess,
+		Code:    errors.CodeSuccess,
 		Message: message,
 		Data:    data,
 	})
 }
 
-// failBiz 输出 BizError：HTTP 状态取 HTTPCode（0 则按 BizCode 常识回退）。
+// failBiz 写出 BizError：HTTP 用 HTTPCode（0 则按业务码映射）。
 func failBiz(c *app.RequestContext, err *ektErrors.BizError) {
 	status := err.HTTPCode
 	if status == 0 {
-		status = httpFromBiz(err.BizCode)
+		status = errors.HTTPStatusOf(err.BizCode)
 	}
 	c.JSON(status, Response{
 		Code:    err.BizCode,
@@ -51,39 +54,49 @@ func failBiz(c *app.RequestContext, err *ektErrors.BizError) {
 	})
 }
 
-func httpFromBiz(code int) int {
-	switch {
-	case code >= 400 && code < 600:
-		return code
-	case code == apperrors.CodeUnauthorized:
-		return consts.StatusUnauthorized
-	case code == apperrors.CodeNotFound:
-		return consts.StatusNotFound
-	case code == apperrors.CodeBadRequest:
-		return consts.StatusBadRequest
-	default:
-		return consts.StatusInternalServerError
-	}
+// Fail 走 oekit mw.Fail（推荐 handler 使用）。
+func Fail(ctx context.Context, c *app.RequestContext, err error) {
+	mw.Fail(ctx, c, err)
 }
 
+// Error 按业务码输出默认文案错误。
 func Error(c *app.RequestContext, code int) {
-	failBiz(c, apperrors.New(code, apperrors.GetMessage(code)))
+	failBiz(c, errors.New(code, errors.GetMessage(code)))
 }
 
+// ErrorWithMessage 自定义文案错误。
 func ErrorWithMessage(c *app.RequestContext, code int, message string) {
-	failBiz(c, apperrors.New(code, message))
+	failBiz(c, errors.New(code, message))
 }
 
+// ErrorWithData 附带业务数据的错误响应。
 func ErrorWithData(c *app.RequestContext, code int, message string, data interface{}) {
-	status := httpFromBiz(code)
-	if code == apperrors.CodeUnauthorized {
-		status = consts.StatusUnauthorized
+	status := errors.HTTPStatusOf(code)
+	if data == nil {
+		c.JSON(status, Response{Code: code, Message: message})
+		return
 	}
-	c.JSON(status, Response{
-		Code:    code,
-		Message: message,
-		Data:    data,
-	})
+	c.JSON(status, Response{Code: code, Message: message, Data: data})
+}
+
+func BadRequest(c *app.RequestContext, message string) {
+	failBiz(c, errors.BadRequest(message))
+}
+
+func NotFound(c *app.RequestContext, message string) {
+	failBiz(c, errors.NotFound(message))
+}
+
+func InternalError(c *app.RequestContext, message string) {
+	failBiz(c, errors.InternalError(message))
+}
+
+func Unauthorized(c *app.RequestContext, message string) {
+	failBiz(c, errors.Unauthorized(message))
+}
+
+func DBError(c *app.RequestContext, message string) {
+	failBiz(c, errors.DBError(message))
 }
 
 func Page(c *app.RequestContext, list interface{}, total int64, page, pageSize int) {
@@ -93,20 +106,4 @@ func Page(c *app.RequestContext, list interface{}, total int64, page, pageSize i
 		Page:     page,
 		PageSize: pageSize,
 	})
-}
-
-func BadRequest(c *app.RequestContext, message string) {
-	failBiz(c, apperrors.BadRequest(message))
-}
-
-func Unauthorized(c *app.RequestContext, message string) {
-	failBiz(c, apperrors.Unauthorized(message))
-}
-
-func NotFound(c *app.RequestContext, message string) {
-	failBiz(c, apperrors.NotFound(message))
-}
-
-func InternalError(c *app.RequestContext, message string) {
-	failBiz(c, apperrors.InternalError(message))
 }

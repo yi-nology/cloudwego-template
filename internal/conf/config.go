@@ -4,6 +4,7 @@ package conf
 import (
 	"fmt"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/oekit/core/config"
@@ -89,19 +90,74 @@ type TracingConfig struct {
 
 // Load 读取并校验配置；env 覆盖 YAML（12-factor）。
 // CONFIG_PATH 指向的 YAML 作为本地开发底，环境变量始终优先（core/config ApplyEnvOverlay 口径）。
+// GlobalConfig 供 CLI/测试/框架读取（Init 后有效）。
+var GlobalConfig *Config
+
+// Init 兼容入口：可选 config 路径，成功后写入 GlobalConfig。
+// InitWithDefault 兼容旧调用：仅加载默认配置。
+func InitWithDefault() error {
+	return Init()
+}
+
+func Init(configPaths ...string) error {
+	if len(configPaths) > 0 && configPaths[0] != "" {
+		_ = os.Setenv("CONFIG_PATH", configPaths[0])
+	}
+	cfg, err := Load()
+	if err != nil {
+		return err
+	}
+	GlobalConfig = cfg
+	return nil
+}
+
+// expandEnvPlaceholders 仅展开 ${VAR} 形态；未设置变量与 $VAR/$$ 等 shell 特殊写法保持字面量。
+func expandEnvPlaceholders(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); {
+		if s[i] == '$' && i+2 < len(s) && s[i+1] == '{' {
+			rel := s[i+2:]
+			if j := strings.IndexByte(rel, '}'); j >= 0 {
+				key := rel[:j]
+				if key != "" {
+					if v, ok := os.LookupEnv(key); ok {
+						b.WriteString(v)
+					} else {
+						b.WriteString(s[i : i+3+j])
+					}
+					i += 3 + j
+					continue
+				}
+			}
+		}
+		b.WriteByte(s[i])
+		i++
+	}
+	return b.String()
+}
+
+func loadYAMLExpanded(path string, dst any) error {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	return config.Unmarshal([]byte(expandEnvPlaceholders(string(data))), dst)
+}
+
 func Load() (*Config, error) {
 	// 本地 YAML 底（可选）：存在才读，失败不阻断（纯 env 部署）
 	if path := config.Get("CONFIG_PATH"); path != "" {
 		if _, err := os.Stat(path); err == nil {
 			var fileCfg fileConfig
-			if err := config.LoadFile(path, &fileCfg); err != nil {
+			if err := loadYAMLExpanded(path, &fileCfg); err != nil {
 				return nil, fmt.Errorf("load config file %s: %w", path, err)
 			}
 			applyFileDefaults(&fileCfg)
 		}
 	} else if _, err := os.Stat("configs/config.yaml"); err == nil {
 		var fileCfg fileConfig
-		if err := config.LoadFile("configs/config.yaml", &fileCfg); err == nil {
+		if err := loadYAMLExpanded("configs/config.yaml", &fileCfg); err == nil {
 			applyFileDefaults(&fileCfg)
 		}
 	}
@@ -167,6 +223,15 @@ func Load() (*Config, error) {
 		}
 	}
 
+	// 文档别名：DATABASE_PASSWORD / DATABASE_SSL_MODE
+	if v := os.Getenv("DATABASE_PASSWORD"); v != "" {
+		cfg.Database.Password = v
+	}
+	if v := os.Getenv("DATABASE_SSL_MODE"); v != "" {
+		cfg.Database.SSLMode = v
+	} else if v := os.Getenv("SSL_MODE"); v != "" {
+		cfg.Database.SSLMode = v
+	}
 	if cfg.Database.Driver == "" {
 		return nil, fmt.Errorf("config: DB_DRIVER 必填")
 	}

@@ -1,87 +1,149 @@
 // Package errors 业务错误：统一到 oekit/pkg/errors 的 BizError 载体。
-// handler 层用 mw.Fail(ctx, c, err) 出口；勿再引入第二套 BizError 实现。
+// 同一进程只此一套 BizError；handler 可用 mw.Fail / resp.Fail 出口。
 package errors
 
 import (
+	stderrors "errors"
+
 	ektErrors "github.com/oekit/pkg/errors"
 )
 
-// 业务码与 HTTP 对齐的命名工厂（与 oekit BizError 同源）。
-// 自定义业务码用 NewBiz / WrapBiz（HTTPCode=0，由 StatusMapper 推导）。
+// AppError 兼容别名 → oekit BizError（字段为 BizCode/HTTPCode/Message/Cause）。
+type AppError = ektErrors.BizError
 
+// 业务码与前端信封兼容。
 const (
 	CodeSuccess            = 0
-	CodeBadRequest         = 400
-	CodeUnauthorized       = 401
-	CodeForbidden          = 403
-	CodeNotFound           = 404
-	CodeConflict           = 409
-	CodeInternalError      = 500
-	CodeServiceUnavailable = 503
-	CodeTooManyRequests    = 429
+	CodeBadRequest         = 1001
+	CodeUnauthorized       = 1002
+	CodeForbidden          = 1003
+	CodeNotFound           = 1004
+	CodeConflict           = 1005
+	CodeInternalError      = 1006
+	CodeServiceUnavailable = 1007
+	CodeTooManyRequests    = 1008
+	CodeDBError            = 1009
+
+	CodeTemplateNotFound    = 2001
+	CodeTemplateCloneFailed = 2002
+	CodeGenerateFailed      = 2003
+	CodeTaskNotFound        = 2004
 )
 
-// BadRequest / Unauthorized / Forbidden / NotFound / Conflict / InternalError
-// 与历史调用点同名，返回 *ektErrors.BizError。
+var codeMessages = map[int]string{
+	CodeSuccess:             "success",
+	CodeBadRequest:          "bad request",
+	CodeUnauthorized:        "unauthorized",
+	CodeForbidden:           "forbidden",
+	CodeNotFound:            "not found",
+	CodeConflict:            "conflict",
+	CodeInternalError:       "internal server error",
+	CodeServiceUnavailable:  "service unavailable",
+	CodeTooManyRequests:     "too many requests",
+	CodeDBError:             "database error",
+	CodeTemplateNotFound:    "template not found",
+	CodeTemplateCloneFailed: "template clone failed",
+	CodeGenerateFailed:      "generate failed",
+	CodeTaskNotFound:        "task not found",
+}
+
+// HTTPStatusOf 业务码 → HTTP 状态。未收录非成功码 fail-loud 为 500。
+func HTTPStatusOf(code int) int {
+	switch code {
+	case CodeSuccess:
+		return 200
+	case CodeBadRequest:
+		return 400
+	case CodeUnauthorized:
+		return 401
+	case CodeForbidden:
+		return 403
+	case CodeNotFound, CodeTemplateNotFound, CodeTaskNotFound:
+		return 404
+	case CodeConflict:
+		return 409
+	case CodeTooManyRequests:
+		return 429
+	case CodeServiceUnavailable:
+		return 503
+	default:
+		return 500
+	}
+}
+
+// New 创建业务错误（显式 HTTPCode）。
+func New(code int, message string) *ektErrors.BizError {
+	return ektErrors.NewBizErrorWithStatus(code, HTTPStatusOf(code), message)
+}
+
+// Wrap 包装底层错误（errors.As 可穿透）。
+func Wrap(code int, message string, cause error) *ektErrors.BizError {
+	return ektErrors.WrapBizErrorWithStatus(code, HTTPStatusOf(code), message, cause)
+}
+
+func GetMessage(code int) string {
+	if msg, ok := codeMessages[code]; ok {
+		return msg
+	}
+	return "unknown error"
+}
+
 func BadRequest(message string) *ektErrors.BizError {
 	if message == "" {
-		message = "bad request"
+		message = GetMessage(CodeBadRequest)
 	}
-	return ektErrors.NewBadRequestError(message)
+	return ektErrors.NewBizErrorWithStatus(CodeBadRequest, 400, message)
 }
 
 func Unauthorized(message string) *ektErrors.BizError {
 	if message == "" {
-		message = "unauthorized"
+		message = GetMessage(CodeUnauthorized)
 	}
-	return ektErrors.NewUnauthorizedError(message)
+	return ektErrors.NewBizErrorWithStatus(CodeUnauthorized, 401, message)
 }
 
 func Forbidden(message string) *ektErrors.BizError {
 	if message == "" {
-		message = "forbidden"
+		message = GetMessage(CodeForbidden)
 	}
-	return ektErrors.NewForbiddenError(message)
+	return ektErrors.NewBizErrorWithStatus(CodeForbidden, 403, message)
 }
 
 func NotFound(message string) *ektErrors.BizError {
 	if message == "" {
-		message = "not found"
+		message = GetMessage(CodeNotFound)
 	}
-	return ektErrors.NewNotFoundError(message)
+	return ektErrors.NewBizErrorWithStatus(CodeNotFound, 404, message)
 }
 
 func Conflict(message string) *ektErrors.BizError {
 	if message == "" {
-		message = "conflict"
+		message = GetMessage(CodeConflict)
 	}
-	return ektErrors.NewConflictError(message)
+	return ektErrors.NewBizErrorWithStatus(CodeConflict, 409, message)
 }
 
 func InternalError(message string) *ektErrors.BizError {
 	if message == "" {
-		message = "internal server error"
+		message = GetMessage(CodeInternalError)
 	}
-	return ektErrors.NewBizError(CodeInternalError, message)
+	return ektErrors.NewBizErrorWithStatus(CodeInternalError, 500, message)
 }
 
-// New 创建自定义业务码错误（HTTPCode=0，走 StatusMapper）。
-func New(code int, message string) *ektErrors.BizError {
-	return ektErrors.NewBizError(code, message)
+func DBError(message string) *ektErrors.BizError {
+	if message == "" {
+		message = GetMessage(CodeDBError)
+	}
+	return ektErrors.NewBizErrorWithStatus(CodeDBError, 500, message)
 }
 
-// Wrap 包装底层错误。
-func Wrap(code int, message string, cause error) *ektErrors.BizError {
-	return ektErrors.WrapBizError(code, message, cause)
-}
-
-// IsBizError 判断是否业务错误。
-func IsBizError(err error) bool {
+// IsAppError 穿透包装链识别业务错误。
+func IsAppError(err error) bool {
 	_, ok := ektErrors.AsBizError(err)
 	return ok
 }
 
-// GetErrorCode 取业务码；非 BizError 返回 500。
+// GetErrorCode 取业务码；非业务错误返回 500。
 func GetErrorCode(err error) int {
 	if biz, ok := ektErrors.AsBizError(err); ok {
 		return biz.BizCode
@@ -89,28 +151,5 @@ func GetErrorCode(err error) int {
 	return CodeInternalError
 }
 
-// GetMessage 兼容旧调用点的文案查询（简单表）。
-func GetMessage(code int) string {
-	switch code {
-	case CodeSuccess:
-		return "success"
-	case CodeBadRequest:
-		return "bad request"
-	case CodeUnauthorized:
-		return "unauthorized"
-	case CodeForbidden:
-		return "forbidden"
-	case CodeNotFound:
-		return "not found"
-	case CodeConflict:
-		return "conflict"
-	case CodeInternalError:
-		return "internal server error"
-	case CodeServiceUnavailable:
-		return "service unavailable"
-	case CodeTooManyRequests:
-		return "too many requests"
-	default:
-		return "unknown error"
-	}
-}
+// 确保 stderrors 仍被引用（包装链协作测试用 stdlib Is/As）。
+var _ = stderrors.Is
