@@ -1,6 +1,6 @@
-name: "Murphy CloudWeGo gRPC API"
-version: "1.0.0"
-description: "CloudWeGo Hertz Kitex 微服务脚手架，集成 hz IDL 代码生成、SQLite/MySQL/PostgreSQL、Redis"
+name: "Murphy CloudWeGo + oekit API"
+version: "1.4.0"
+description: "CloudWeGo Hertz Kitex + oekit 生产基线脚手架：bootstrap 生命周期、middleware 标准栈、logx/core-config/metrics/tracing，可选 oagentkit"
 author: "murphyyi"
 repository: "https://github.com/yi-nology/cloudwego-template"
 homepage: "https://github.com/yi-nology/cloudwego-template#readme"
@@ -10,16 +10,18 @@ keywords:
   - go
   - hertz
   - cloudwego
-  - grpc
+  - oekit
+  - oagentkit
   - microservice
   - kitex
   - idl-driven
   - sqlite
+  - observability
 tags:
   - go
   - hertz
   - cloudwego
-  - grpc
+  - oekit
   - microservice
 
 variables:
@@ -82,6 +84,10 @@ files:
   - source: "."
     target: "{{.project_name}}/"
     template: true
+
+# 生成后钩子（scaffold CLI 写盘执行）
+hooks:
+  post: "go mod tidy"
 
 ignore:
   - ".git"
