@@ -26,10 +26,10 @@ COPY --from=builder /app/configs ./configs
 
 # 环境变量优先（oekit/core/config）；CONFIG_PATH 可选指向 YAML
 ENV SERVER_HOST=0.0.0.0 \
-    SERVER_PORT=8888 \
+    SERVER_PORT={{.server_port}} \
     LOG_LEVEL=info \
     APP_NAME={{.project_name}}
 
-EXPOSE 8888
+EXPOSE {{.server_port}}
 
 CMD ["./server"]
