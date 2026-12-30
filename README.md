@@ -54,30 +54,29 @@
 
 ### 1️⃣ 从模板创建新项目
 
-**方式 A：使用 Python 脚本（推荐）**
+**方式 A：使用 scripts/render.sh（推荐）**
 
 ```bash
-python scripts/create_from_template.py \
-  --template /opt/project/cloudwego-template \
-  --output /path/to/my-service \
-  --project-name my-service \
-  --module-name github.com/myorg/my-service
+# 在模板仓根执行；变量用 env 覆盖（默认值见 scripts/render.sh 顶部）
+PROJECT_NAME=my-service \
+MODULE_NAME=github.com/myorg/my-service \
+bash scripts/render.sh /path/to/my-service
+
+cd /path/to/my-service
+make tools-install
+go mod tidy
 ```
 
-**方式 B：手动创建**
+**方式 B：先复制，再在副本内就地渲染**
 
 ```bash
-# 1. 复制模板
 cp -r /opt/project/cloudwego-template /path/to/my-service
 cd /path/to/my-service
 
-# 2. 替换模板变量
-find . -type f \( -name "*.go" -o -name "*.yaml" -o -name "*.md" \) -not -path "./.git/*" -exec sed -i '' \
-  -e "s|{{.project_name}}|my-service|g" \
-  -e "s|{{.module_name}}|github.com/myorg/my-service|g" \
-  {} +
+PROJECT_NAME=my-service \
+MODULE_NAME=github.com/myorg/my-service \
+bash scripts/render.sh .
 
-# 3. 初始化项目
 make tools-install
 go mod tidy
 ```

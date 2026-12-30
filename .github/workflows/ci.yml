@@ -1,0 +1,86 @@
+name: CI
+
+# 模板仓源树本身不可直接 go build：go.mod / 源码含 {{.module_name}} 等占位符（#7）。
+# 门禁判据 = 「渲染后的项目能编译 / vet / 测试」：
+#   1. scripts/render.sh 用默认变量渲染到临时目录（与 TEMPLATE_README「方式2」同一脚本，单源）；
+#   2. go mod tidy（渲染树需要 go.sum）→ go build ./... → go vet ./... → go test ./... -count=1；
+#   3. docker job 在同一渲染树上校验 Dockerfile 可构建（Dockerfile 的 COPY go.mod go.sum 依赖 tidy 产物）。
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref == 'refs/heads/main' }}
+
+jobs:
+  render-test:
+    name: render build vet test
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Render template (default vars)
+        run: bash scripts/render.sh "$RUNNER_TEMP/rendered"
+
+      # Go 版本从渲染后的 go.mod 读取（go 1.26.0），不在此处钉版本
+      - name: Read Go version
+        id: gover
+        run: |
+          v="$(awk '/^go /{print $2; exit}' "$RUNNER_TEMP/rendered/go.mod")"
+          test -n "$v"
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version: ${{ steps.gover.outputs.version }}
+          cache: false
+
+      - name: Tidy
+        run: cd "$RUNNER_TEMP/rendered" && go mod tidy
+
+      - name: Build
+        run: cd "$RUNNER_TEMP/rendered" && go build ./...
+
+      - name: Vet
+        run: cd "$RUNNER_TEMP/rendered" && go vet ./...
+
+      - name: Test
+        run: cd "$RUNNER_TEMP/rendered" && go test ./... -count=1
+
+  docker-build:
+    name: render docker build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Render template (default vars)
+        run: bash scripts/render.sh "$RUNNER_TEMP/rendered"
+
+      - name: Read Go version
+        id: gover
+        run: |
+          v="$(awk '/^go /{print $2; exit}' "$RUNNER_TEMP/rendered/go.mod")"
+          test -n "$v"
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version: ${{ steps.gover.outputs.version }}
+          cache: false
+
+      # 与真实用户流程一致（scaffold post hook / 手动方式都会先 go mod tidy），
+      # Dockerfile 第 7 行 COPY go.mod go.sum 需要 go.sum 存在
+      - name: Tidy
+        run: cd "$RUNNER_TEMP/rendered" && go mod tidy
+
+      - name: Docker build
+        run: cd "$RUNNER_TEMP/rendered" && docker build -t cloudwego-template:ci .
