@@ -15,34 +15,29 @@ scaffold create /opt/project/cloudwego-template \
   --output /path/to/output
 ```
 
-### 方式2：手动替换
+### 方式2：使用渲染脚本 scripts/render.sh
 
 ```bash
-cp -r /opt/project/cloudwego-template /path/to/my-service
+# 在模板仓根直接渲染到目标目录（推荐；变量用 env 覆盖，默认值见 scripts/render.sh 顶部）
+PROJECT_NAME="my-service" \
+MODULE_NAME="github.com/myorg/my-service" \
+DESCRIPTION="我的微服务" \
+AUTHOR="张三" \
+SERVER_PORT="8888" \
+DB_NAME="my_service" \
+bash scripts/render.sh /path/to/my-service
+
 cd /path/to/my-service
-
-PROJECT_NAME="my-service"
-MODULE_NAME="github.com/myorg/my-service"
-DESCRIPTION="我的微服务"
-AUTHOR="张三"
-SERVER_PORT="8888"
-DB_NAME="my_service"
-
-find . -type f \( -name "*.go" -o -name "*.yaml" -o -name "*.yml" -o -name "*.md" -o -name "go.mod" -o -name "Dockerfile" -o -name "Makefile" \) \
-  -not -path "./.git/*" -exec sed -i '' \
-  -e "s|{{.project_name}}|${PROJECT_NAME}|g" \
-  -e "s|{{.module_name}}|${MODULE_NAME}|g" \
-  -e "s|{{.description}}|${DESCRIPTION}|g" \
-  -e "s|{{.author}}|${AUTHOR}|g" \
-  -e "s|{{.server_port}}|${SERVER_PORT}|g" \
-  -e "s|{{.db_name}}|${DB_NAME}|g" \
-  {} +
-
 go mod tidy
 make tools-install
 make gen-update-all
 make run
 ```
+
+脚本按 `scaffold.yaml` 的默认值做占位符替换（覆盖 `scripts/*.sh`、`configs/config.yaml`），
+并按 `ENABLE_REDIS`（默认 `false`）取舍 `configs/config.yaml` 的 `redis` 段；
+渲染后残留未替换占位符会直接失败。`.github/workflows/ci.yml` 在 push / PR 时用同一脚本渲染
+并跑 `go mod tidy`、`go build`、`go vet`、`go test` 与 `docker build`，模板回归由 CI 拦住。
 
 ## 📋 模板变量
 
